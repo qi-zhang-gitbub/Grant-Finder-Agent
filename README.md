@@ -55,3 +55,6 @@ The original main.py remains the research planner. agent.py implements a bounded
 
 ## V0.4.1 — research quality
 The current agent supplies today's date, requires initial research tool calls, supports official-page extraction and separates evidence-supported opportunities from unverified leads. Maximum 10 search attempts, 5 extraction attempts and 16 model rounds. Duplicate queries consume an attempt but do not invoke Tavily. Only previously discovered HTTPS URLs can be extracted. These are process guardrails; official-source classification and factual accuracy still depend on the model and human review. Run the same agent.py command. No new credentials needed. New tests and live execution require verification.
+
+## V0.4.2
+CLI now performs a structured extraction pass and renders Python-validated candidates, unverified leads and exclusions. Set `--min-award` and `--max-award` explicitly to change the default USD 1000–25000 filter. The original run_agent function defaults to legacy mode for existing tests. Dates and award ranges are checked on model-extracted fields; exact evidence quote matching is not semantic verification. Official-source classification remains model-based. Run `python -m unittest -v` and the usual agent command. Additional model call increases cost. Live execution not yet verified.
