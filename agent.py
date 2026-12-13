@@ -1,53 +1,88 @@
-"""V0.3–0.4: bounded tool-calling research agent."""
+"""V0.4.1: bounded tool-calling research agent."""
 import argparse
+from datetime import date
 import json
 import os
 from pathlib import Path
 from openai import OpenAI, OpenAIError
 from tavily import TavilyClient
 from knowledge_loader import load_profile
-from tools.definitions import SEARCH_TOOL
+from tools.definitions import SEARCH_TOOL, EXTRACT_TOOL
+from tools.extract import extract_webpage
 from tools.search import search_web
 
 ROOT = Path(__file__).resolve().parent
-MAX_SEARCHES = 5
-MAX_ROUNDS = 6
+MAX_SEARCHES = 10
+MAX_EXTRACTS = 5
+MIN_SEARCHES = 3
+MAX_ROUNDS = MAX_SEARCHES + MAX_EXTRACTS + 1
 
 def run_agent(request, client, search_client, model, profile=None, log=print):
     if not request.strip():
         raise ValueError("Enter a funding request.")
     instructions = (ROOT / "agent_instructions.md").read_text(encoding="utf-8")
     history = [{"role": "user", "content": json.dumps({
-        "funding_request": request, "organization_profile": profile
+        "funding_request": request, "organization_profile": profile,
+        "current_date": date.today().isoformat()
     }, ensure_ascii=False)}]
-    attempts = 0
+    searches = extracts = 0
+    discovered = set()
+    seen_queries = set()
+    extracted = set()
     for round_index in range(MAX_ROUNDS):
-        allow_search = attempts < MAX_SEARCHES and round_index < MAX_ROUNDS - 1
+        available = []
+        if round_index < MAX_ROUNDS - 1:
+            if searches < MAX_SEARCHES:
+                available.append(SEARCH_TOOL)
+            if discovered - extracted and extracts < MAX_EXTRACTS:
+                available.append(EXTRACT_TOOL)
+        # Require discovery before allowing a final answer. Require an extraction
+        # attempt if a candidate URL exists. This is a process guardrail, not proof.
+        required = bool(available) and (
+            searches < MIN_SEARCHES or
+            (bool(discovered - extracted) and extracts == 0))
+        kwargs = {}
+        if available:
+            kwargs = {"parallel_tool_calls": False,
+                      "tool_choice": "required" if required else "auto"}
         response = client.responses.create(
             model=model, instructions=instructions, input=history,
-            tools=[SEARCH_TOOL] if allow_search else [],
-            parallel_tool_calls=False if allow_search else None,
-            max_output_tokens=2500, store=False,
+            tools=available, max_output_tokens=3500, store=False, **kwargs,
         )
         calls = [item for item in response.output if item.type == "function_call"]
         if not calls:
-            return response.output_text or "No report returned."
-        if not allow_search:
+            report = response.output_text or "No report returned."
+            if not extracted:
+                report = "UNVERIFIED LEADS ONLY: no successful page extraction.\n" + report
+            return report
+        if not available:
             return "Research stopped at its execution limit; no final report returned."
         history.extend(response.output)
         for call in calls:
-            if attempts >= MAX_SEARCHES:
-                result = {"error": "Search budget exhausted."}
-            elif call.name != "search_web":
-                result = {"error": "Unknown tool."}
-            else:
-                attempts += 1
-                try:
-                    query = json.loads(call.arguments)["query"]
-                    log(f"[Search {attempts}/{MAX_SEARCHES}] {query}")
-                    result = {"results": search_web(query, search_client)}
-                except Exception as exc:
-                    result = {"error": f"Search failed: {type(exc).__name__}"}
+            result = {"error": "Tool unavailable or budget exhausted."}
+            try:
+                args = json.loads(call.arguments)
+                if call.name == "search_web" and searches < MAX_SEARCHES:
+                    searches += 1
+                    query = args["query"]
+                    normalized = " ".join(query.lower().split())
+                    if normalized in seen_queries:
+                        raise ValueError("Duplicate search query.")
+                    seen_queries.add(normalized)
+                    log(f"[Search {searches}/{MAX_SEARCHES}] {query}")
+                    rows = search_web(query, search_client)
+                    discovered.update(r["url"] for r in rows if r["url"].startswith("https://"))
+                    result = {"results": rows}
+                elif call.name == "extract_webpage" and extracts < MAX_EXTRACTS:
+                    extracts += 1
+                    url = args["url"]
+                    log(f"[Extract {extracts}/{MAX_EXTRACTS}] {url}")
+                    rows = extract_webpage(url, search_client, discovered)
+                    if rows:
+                        extracted.add(url)
+                    result = {"results": rows}
+            except Exception as exc:
+                result = {"error": f"Tool failed: {type(exc).__name__}"}
             history.append({"type": "function_call_output",
                             "call_id": call.call_id,
                             "output": json.dumps(result, ensure_ascii=False)})
