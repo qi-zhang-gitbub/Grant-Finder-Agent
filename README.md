@@ -52,3 +52,6 @@ python agent.py --profile knowledge/example
 ```
 
 The original main.py remains the research planner. agent.py implements a bounded Responses API function-calling loop, with tools/definitions.py describing the tool and tools/search.py executing Tavily searches. It allows at most five basic search invocations and six model rounds per run. Search excerpts are not full-page verification. Treat results as candidates and verify official sources manually. Search queries are transmitted to Tavily; do not provide confidential information. Model output is not a validated eligibility decision. Live execution and new tests are not yet verified.
+
+## V0.4.1 — research quality
+The current agent supplies today's date, requires initial research tool calls, supports official-page extraction and separates evidence-supported opportunities from unverified leads. Maximum 10 search attempts, 5 extraction attempts and 16 model rounds. Duplicate queries consume an attempt but do not invoke Tavily. Only previously discovered HTTPS URLs can be extracted. These are process guardrails; official-source classification and factual accuracy still depend on the model and human review. Run the same agent.py command. No new credentials needed. New tests and live execution require verification.
