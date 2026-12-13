@@ -10,3 +10,11 @@ SEARCH_TOOL = {
     },
     "strict": True
 }
+
+EXTRACT_TOOL = {
+    "type": "function", "name": "extract_webpage",
+    "description": "Read a previously discovered HTTPS URL, preferably an official funder application page.",
+    "parameters": {"type": "object", "properties": {"url": {"type": "string"}},
+                   "required": ["url"], "additionalProperties": False},
+    "strict": True
+}
