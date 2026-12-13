@@ -41,3 +41,14 @@ python main.py --profile private/my-org
 Edit the three copied Markdown files before using a real profile. The private/ directory is Git-ignored, but profile contents are transmitted to the model API; include only information you are authorized to share. Do not include personal records, credentials or confidential applications. Unknown legal status must remain unknown.
 
 knowledge_loader.py reads the three expected files and checks completeness and size. main.py passes the profile and request as JSON user input, separate from system instructions. This is direct context loading, not RAG. No live web search yet. V0.2 tests and live execution must be verified in Codespaces.
+
+## V0.3–0.4 — live research agent
+Configure TAVILY_API_KEY and OPENAI_API_KEY as Codespaces secrets. Run:
+
+```bash
+python -m pip install -r requirements.txt
+python -m unittest -v
+python agent.py --profile knowledge/example
+```
+
+The original main.py remains the research planner. agent.py implements a bounded Responses API function-calling loop, with tools/definitions.py describing the tool and tools/search.py executing Tavily searches. It allows at most five basic search invocations and six model rounds per run. Search excerpts are not full-page verification. Treat results as candidates and verify official sources manually. Search queries are transmitted to Tavily; do not provide confidential information. Model output is not a validated eligibility decision. Live execution and new tests are not yet verified.
