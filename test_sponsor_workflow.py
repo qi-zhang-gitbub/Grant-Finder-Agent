@@ -1,6 +1,6 @@
 import unittest
 from datetime import date
-from sponsor_workflow import score, passages, pick_passages, deadline_status
+from sponsor_workflow import score, passages, pick_passages, deadline_status, qualify, resolve_contact
 
 class SponsorTests(unittest.TestCase):
     def test_score_bounds(self):
@@ -19,3 +19,13 @@ class SponsorTests(unittest.TestCase):
         self.assertEqual(deadline_status("2027-01-01","No date",date(2026,12,14)),"unknown")
     def test_future_not_open(self):
         self.assertEqual(deadline_status("2027-01-01","Deadline 2027-01-01",date(2026,12,14)),"future deadline reported; open status unconfirmed")
+
+    def test_rolling(self):
+        self.assertEqual(deadline_status(None,"Applications open year-round.",date(2026,12,14)),"rolling reported; current availability unconfirmed")
+    def test_qualification(self):
+        self.assertEqual(qualify("direct opportunity","ineligible",["text"],"unknown"),"not qualified")
+        self.assertEqual(qualify("direct opportunity","unknown",["text"],"unknown"),"outreach prospect")
+    def test_relative_contact(self):
+        self.assertEqual(resolve_contact("#apply","[Apply](#apply)","https://example.org/sponsors")[0],"https://example.org/sponsors#apply")
+    def test_homepage(self):
+        self.assertEqual(resolve_contact("https://example.org/","https://example.org/","https://example.org/")[0],"")
