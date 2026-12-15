@@ -1,5 +1,6 @@
-"""V0.5.2: independent sponsor tracks and source-bound qualification."""
+"""V0.5.3: independent sponsor tracks and source-bound qualification."""
 import csv
+import json
 import re
 from urllib.parse import urljoin, urlsplit
 from typing import Literal
@@ -28,6 +29,11 @@ class Lead(BaseModel):
 class Leads(BaseModel):
     leads: list[Lead]
 
+class Fact(BaseModel):
+    field: Literal["support", "fit", "eligibility", "recurrence", "deadline", "contact"]
+    value: str
+    evidence_index: int
+
 class Assessment(BaseModel):
     support_type: str
     fit: str
@@ -43,6 +49,9 @@ class Assessment(BaseModel):
     eligibility_status: Literal['eligible reported', 'conditional', 'unknown', 'ineligible']
     gaps: list[str]
     followup_query: str | None
+    facts: list[Fact]
+    official_host: str | None
+    recurring: bool
 
 def key(name):
     return "".join(c for c in name.casefold() if c.isalnum())
@@ -104,6 +113,41 @@ def resolve_contact(value, evidence, source):
     if p.path in ("", "/") and not p.fragment:
         return "", "homepage only"
     return url, "reported application/contact link"
+
+def authority(url, official_host=None):
+    host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+    official = (official_host or "").lower().removeprefix("www.")
+    if host == "tavily.com" or host.endswith(".tavily.com"):
+        return 20
+    if is_directory(url):
+        return 40
+    if any(host == h or host.endswith("." + h) for h in ("linkedin.com", "facebook.com", "instagram.com")):
+        return 60
+    if official and host == official:
+        return 95 if re.search(r"sponsor|giving|grant|robotics", urlsplit(url).path, re.I) else 90
+    if host == "firstinspires.org" or host.endswith(".firstinspires.org"):
+        return 90
+    if host.endswith((".gov", ".edu")):
+        return 85
+    return 50
+
+def evidence_pool(pages, official_host=None):
+    return [(url, passage) for url in sorted(pages, key=lambda u: authority(u, official_host), reverse=True)
+            for passage in pages[url]]
+
+def fact_records(facts, pool, official_host):
+    records = []
+    for fact in facts:
+        if 0 <= fact.evidence_index < len(pool):
+            url, passage = pool[fact.evidence_index]
+            records.append({"field":fact.field, "value":fact.value, "source":url,
+                            "evidence":passage, "authority":authority(url, official_host)})
+    return records
+
+def cycle_status(status, recurring, facts):
+    if status == "expired deadline":
+        return "historical cycle expired; recurrence reported; current cycle unknown" if recurring and any(f["field"] == "recurrence" for f in facts) else "historical cycle expired; current cycle unknown"
+    return status
 
 def run_sponsor(request, client, search_client, model, profile=None, log=print,
                 depth=8, csv_path=None, followups=1, **kwargs):
@@ -167,10 +211,13 @@ def run_sponsor(request, client, search_client, model, profile=None, log=print,
                                 successes += 1
                     except Exception as exc:
                         log(f"Extraction failed: {type(exc).__name__}")
+            pages = {url: chunks} if chunks else {}
+            pool = evidence_pool(pages)
+            chunks = [p for _, p in pool]
             def assess():
-                return parse(client, model, Assessment, rules + "\nAssess only this organization. Use numbered passage indices (zero based) for evidence, never generate quotes. Contact must be a literal public organizational email or URL in its selected passage, else null. Deadline must be ISO date with passage index, else null. Rate six criteria 0–5 in supplied order, unknown=0; do not assume existing relationships. Distinguish applicant eligibility from beneficiaries. Never claim funding is open. Classify qualification and eligibility_status; direct opportunity requires explicit applicable program evidence. Identify missing evidence in gaps and propose one short public followup_query or null. For contact, relative application links are allowed. For rolling applications select deadline evidence even if deadline is null. Suggest a next step, not sending outreach.", {**context,"track":track,"organization":lead.organization,"source":url,"passages":list(enumerate(chunks)),"discovery":results[lead.source_url],"criteria":CRITERIA})
+                return parse(client, model, Assessment, rules + "\nAssess only this organization across ALL supplied sources. Prefer official program pages over third-party summaries; distinguish historical cycles from current availability. Return official_host as a hostname only if supported, otherwise null. Return field-level facts with evidence indices for support, fit, eligibility, recurrence, deadline and contact; preserve conflicting facts and explain uncertainty. Mark recurring only with explicit recurrence evidence. Do not use supplier or unrelated sales contacts. Use numbered passage indices (zero based) for evidence, never generate quotes. Contact must be a literal public organizational email or URL in its selected passage, else null. Deadline must be ISO date with passage index, else null. Rate six criteria 0–5 in supplied order, unknown=0; do not assume existing relationships. Distinguish applicant eligibility from beneficiaries. Never claim funding is open. Classify qualification and eligibility_status; direct opportunity requires explicit applicable program evidence. Identify missing evidence in gaps and propose one short public followup_query or null. For contact, relative application links are allowed. For rolling applications select deadline evidence even if deadline is null. Suggest a next step, not sending outreach.", {**context,"track":track,"organization":lead.organization,"sources":list(pages),"passages":[{"index":i,"source":u,"text":p} for i,(u,p) in enumerate(pool)],"discovery":results[lead.source_url],"criteria":CRITERIA})
             assessment = assess()
-            trace = [url]
+            trace = list(pages)
             visited = {url}
             queries_used = set()
             for _ in range(followups):
@@ -206,32 +253,40 @@ def run_sponsor(request, client, search_client, model, profile=None, log=print,
                     continue
                 successes += 1
                 trace.append(target)
-                old_url, old_chunks, old_assessment = url, chunks, assessment
-                url, chunks = target, new_chunks
+                pages[target] = new_chunks
+                pool = evidence_pool(pages, assessment.official_host)
+                chunks = [p for _, p in pool]
                 assessment = assess()
-                # Keep the stronger single-source assessment; never mix passage indices.
-                def quality(a, ch):
-                    return (a.eligibility_status == "ineligible" and bool(pick_passages(ch,a.evidence_indices)), a.qualification == "direct opportunity" and a.eligibility_status == "eligible reported" and bool(pick_passages(ch,a.evidence_indices)), bool(pick_passages(ch,a.evidence_indices)), -len(a.gaps))
-                if quality(assessment, chunks) < quality(old_assessment, old_chunks):
-                    url, chunks, assessment = old_url, old_chunks, old_assessment
             evidence = pick_passages(chunks, assessment.evidence_indices)
             contact_evidence = pick_passages(chunks, [assessment.contact_evidence_index] if assessment.contact_evidence_index is not None else [])
-            contact, contact_type = resolve_contact(assessment.contact, " ".join(contact_evidence), url)
+            ci = assessment.contact_evidence_index
+            contact_source = pool[ci][0] if ci is not None and 0 <= ci < len(pool) else ""
+            contact, contact_type = resolve_contact(assessment.contact, " ".join(contact_evidence), contact_source)
+            if contact and re.search(r"suppliers? website|becom(?:e|ing) a supplier|vendor registration", " ".join(contact_evidence), re.I):
+                contact, contact_type = "", "unrelated supplier contact"
+            di = assessment.deadline_evidence_index
+            deadline_source = pool[di][0] if di is not None and 0 <= di < len(pool) else ""
+            facts = fact_records(assessment.facts, pool, assessment.official_host)
+            evidence_sources = list(dict.fromkeys(pool[i][0] for i in assessment.evidence_indices if 0 <= i < len(pool)))
+            url = max(evidence_sources, key=lambda u: authority(u, assessment.official_host)) if evidence_sources else lead.source_url
             deadline_evidence = pick_passages(chunks, [assessment.deadline_evidence_index] if assessment.deadline_evidence_index is not None else [])
             status = deadline_status(assessment.deadline, " ".join(deadline_evidence), today)
             try:
                 potential = score(assessment.ratings, TRACK_WEIGHTS[track])
             except ValueError:
                 potential = 0
+            cycle = cycle_status(status, assessment.recurring, facts)
             qualification = qualify(assessment.qualification, assessment.eligibility_status, evidence, status)
-            records.append({"qualification":qualification,"eligibility_status":assessment.eligibility_status,"contact_type":contact_type,"research_gaps":" | ".join(assessment.gaps),"research_trace":" | ".join(trace),"organization":lead.organization,"track":track,"score":potential,
+            if status == "expired deadline" and assessment.eligibility_status != "ineligible":
+                qualification = "future cycle prospect"
+            records.append({"qualification":qualification,"opportunity_status":cycle,"contact_source":contact_source,"deadline_source":deadline_source,"source_authority":authority(url, assessment.official_host),"facts_json":json.dumps(facts, ensure_ascii=False),"evidence_sources":" | ".join(evidence_sources),"eligibility_status":assessment.eligibility_status,"contact_type":contact_type,"research_gaps":" | ".join(assessment.gaps),"research_trace":" | ".join(trace),"organization":lead.organization,"track":track,"score":potential,
                 "evidence_confidence":"passage selected; relevance and ownership unverified" if evidence else "unverified",
                 "source":url,"support":assessment.support_type,"fit":assessment.fit,
                 "eligibility_reported":assessment.eligibility,"deadline":assessment.deadline or "",
                 "deadline_status":status,"contact":contact,"evidence":" | ".join(evidence),
                 "deadline_evidence":" ".join(deadline_evidence),"contact_evidence":" ".join(contact_evidence),
                 "next_action":"Check next funding cycle; do not apply to expired cycle." if status == "expired deadline" else assessment.next_action})
-    priority = {"direct opportunity":3,"outreach prospect":2,"strategic connection":1,"not qualified":0}
+    priority = {"direct opportunity":3,"outreach prospect":2,"strategic connection":1,"future cycle prospect":1,"not qualified":0}
     records.sort(key=lambda r:(priority[r["qualification"]],r["score"]),reverse=True)
     if csv_path and records:
         with Path(csv_path).open("w",encoding="utf-8-sig",newline="") as f:
@@ -239,7 +294,7 @@ def run_sponsor(request, client, search_client, model, profile=None, log=print,
             writer.writeheader()
             # Protect spreadsheet users from formula injection in external text.
             writer.writerows({k: ("'"+v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")) else v) for k,v in row.items()} for row in records)
-    lines = [f"Sponsor research V0.5.2 as of {today}: {searches} successful initial searches; {lookups} lookups; {extra_searches} follow-up searches; {successes}/{extracts} extractions; {len(records)} prospects"]
+    lines = [f"Sponsor research V0.5.3 as of {today}: {searches} successful initial searches; {lookups} lookups; {extra_searches} follow-up searches; {successes}/{extracts} extractions; {len(records)} prospects"]
     for r in records:
         lines.extend(["",f"{r['organization']} | {r['track']} | {r['qualification']} | potential {r['score']}/100", *[f"{k}: {v}" for k,v in r.items() if k not in ("organization","track","score")]])
     return "\n".join(lines)
