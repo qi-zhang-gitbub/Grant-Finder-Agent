@@ -74,3 +74,6 @@ Use `--mode sponsor --depth 3 --csv sponsors.csv` for a small run. Four tracks, 
 
 ## V0.5.2
 Sponsor mode adds qualification-first sorting, track-specific weights, rolling application evidence, relative contact links and bounded gap-driven follow-ups (`--followups 0–3`, default 1). Each round adds at most one search, one extraction and two model calls per prospect. The strongest single-source assessment is retained; evidence is not merged across pages. Official ownership, eligibility and current availability remain unverified. Tests and live execution pending.
+
+## V0.5.3 multi-source intelligence
+Sponsor research retains all successfully extracted pages for each organization within the existing follow-up budget. Assessments use globally indexed passages with source URLs. CSV adds facts_json, evidence_sources, source_authority, contact_source, deadline_source and opportunity_status. Authority is heuristic and official hostname is model-reported, not independently verified. Historical expired cycles are separated from organization ineligibility. Facts are model interpretations linked to exact extracted passages, not independently verified entailments. State is in-memory per run; no persistent database yet. Tests and live execution pending.
