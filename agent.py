@@ -116,7 +116,13 @@ def main():
     parser.add_argument("--request", help="Funding request; quote the entire text")
     parser.add_argument("--legacy", action="store_true", help="Use V0.4.2 loop")
     parser.add_argument("--mode", choices=("grant", "sponsor"), default="grant")
+    parser.add_argument("--depth", type=int, default=8, help="Sponsor candidates per track (1–12)")
+    parser.add_argument("--csv", type=Path, help="Sponsor CSV output path")
     args = parser.parse_args()
+    if not 1 <= args.depth <= 12:
+        parser.error("--depth must be 1–12")
+    if args.csv and args.mode != "sponsor":
+        parser.error("--csv is sponsor-only")
     if args.legacy and args.mode == "sponsor":
         parser.error("--legacy is grant-only")
     if not 0 <= args.min_award <= args.max_award:
@@ -129,6 +135,8 @@ def main():
         request = args.request or input("What funding are you looking for? ")
         runner = run_sponsor if args.mode == "sponsor" else (run_agent if args.legacy else run_workflow)
         options = {"validated": True} if args.legacy else {}
+        if args.mode == "sponsor":
+            options.update(depth=args.depth, csv_path=args.csv)
         print(runner(request, OpenAI(timeout=60, max_retries=0),
                         TavilyClient(api_key=os.environ["TAVILY_API_KEY"]),
                         os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), profile,
