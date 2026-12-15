@@ -17,5 +17,5 @@ def validate(grant, pages, today, low, high):
     if grant.status != "open" or (grant.deadline is None and not grant.rolling):
         return "Unverified", "Application window unclear"
     if grant.award_min is None or grant.award_max is None:
-        return "Unverified", "Individual award range incomplete"
+        return "Unverified", "Potential funding overlap; one award bound unknown" if (grant.award_min is not None or grant.award_max is not None) else "Individual award range unknown"
     return "Evidence-supported candidate", "Human review required; eligibility: " + grant.eligibility
