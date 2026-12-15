@@ -61,3 +61,6 @@ CLI now performs a structured extraction pass and renders Python-validated candi
 
 ## V0.4.3 — staged workflow
 Default CLI now uses workflow.py: six planned category searches, exact-URL deduplication, model-ranked source selection, up to five extractions (one per hostname), structured extraction and deterministic validation. Three model calls on a complete run. Use --legacy for V0.4.2 or --request "your complete request" to avoid multiline shell input. Metrics count result URLs, not unique grants. Exact returned extraction URLs are used for evidence; different paths are not assumed equivalent. Unknown award bounds remain unverified with a potential-overlap explanation. Category relevance and official-source classification remain model-dependent. Tests and live execution pending.
+
+## V0.4.4
+Broad discovery uses six queries followed by up to five named-program official-source searches and five page extractions. Four model calls on a complete run. Known grant directories are blocked from official verification. Dates use America/New_York. Evidence remains a single contiguous application-window quote; separate amount and eligibility evidence and a persistent funder registry are future work. Official classification for other domains remains model-based. Tests and live API execution pending.
