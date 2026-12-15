@@ -1,4 +1,4 @@
-"""V0.5.3: independent sponsor tracks and source-bound qualification."""
+"""V0.5.5: independent sponsor tracks and source-bound qualification."""
 import csv
 import json
 import re
@@ -28,6 +28,13 @@ class Lead(BaseModel):
 
 class Leads(BaseModel):
     leads: list[Lead]
+
+class Identity(BaseModel):
+    canonical_name: str
+    official_host: str | None
+    matches: bool
+    evidence_index: int | None
+    reason: str
 
 class Fact(BaseModel):
     field: Literal["support", "fit", "eligibility", "recurrence", "deadline", "contact"]
@@ -149,6 +156,27 @@ def cycle_status(status, recurring, facts):
         return "historical cycle expired; recurrence reported; current cycle unknown" if recurring and any(f["field"] == "recurrence" for f in facts) else "historical cycle expired; current cycle unknown"
     return status
 
+def identity_supported(identity, chunks):
+    i = identity.evidence_index
+    return bool(identity.matches and i is not None and 0 <= i < len(chunks)
+                and identity.canonical_name.strip())
+
+def fallback_contact(pool, official_host):
+    options = []
+    for url, passage in pool:
+        if authority(url, official_host) < 90:
+            continue
+        if re.search(r"supplier|vendor registration|customer service|scholarship applications|sales inquiries", passage, re.I):
+            continue
+        if not re.search(r"foundation|sponsor|community relations|corporate giving|STEM outreach|grant inquiries", passage, re.I):
+            continue
+        for email in re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", passage):
+            host = email.rsplit("@",1)[1].lower()
+            official = (official_host or "").lower().removeprefix("www.")
+            if official and (host == official or host.endswith("." + official)):
+                options.append((email, url, passage))
+    return options[0] if options else ("","","")
+
 def run_sponsor(request, client, search_client, model, profile=None, log=print,
                 depth=8, csv_path=None, followups=1, **kwargs):
     if not request.strip() or not 1 <= depth <= 12 or not 0 <= followups <= 3:
@@ -211,6 +239,17 @@ def run_sponsor(request, client, search_client, model, profile=None, log=print,
                                 successes += 1
                     except Exception as exc:
                         log(f"Extraction failed: {type(exc).__name__}")
+            rejected = []
+            identity = None
+            def check_identity(target, material, anchor):
+                return parse(client, model, Identity, rules + "\nResolve organization identity, not just acronym similarity. Compare full legal or trading name, industry, geography and discovery context. Reject ambiguous matches and unrelated namesakes. A third-party article may match if it explicitly identifies the same entity. Return a passage index supporting the identity or null. Never infer an official host from an acronym alone.", {"organization":lead.organization,"discovery":results[lead.source_url],"anchor":anchor,"url":target,"passages":list(enumerate(material))})
+            if chunks:
+                proposed = check_identity(url, chunks, None)
+                if identity_supported(proposed, chunks):
+                    identity = proposed
+                else:
+                    rejected.append({"url":url,"reason":proposed.reason})
+                    chunks = []
             pages = {url: chunks} if chunks else {}
             pool = evidence_pool(pages)
             chunks = [p for _, p in pool]
@@ -252,9 +291,15 @@ def run_sponsor(request, client, search_client, model, profile=None, log=print,
                 if not new_chunks:
                     continue
                 successes += 1
+                proposed = check_identity(target, new_chunks, identity.model_dump() if identity else None)
+                if not identity_supported(proposed, new_chunks) or (identity and key(proposed.canonical_name) != key(identity.canonical_name)):
+                    rejected.append({"url":target,"reason":proposed.reason})
+                    continue
+                if identity is None:
+                    identity = proposed
                 trace.append(target)
                 pages[target] = new_chunks
-                pool = evidence_pool(pages, assessment.official_host)
+                pool = evidence_pool(pages, identity.official_host if identity else None)
                 chunks = [p for _, p in pool]
                 assessment = assess()
             evidence = pick_passages(chunks, assessment.evidence_indices)
@@ -264,6 +309,12 @@ def run_sponsor(request, client, search_client, model, profile=None, log=print,
             contact, contact_type = resolve_contact(assessment.contact, " ".join(contact_evidence), contact_source)
             if contact and re.search(r"suppliers? website|becom(?:e|ing) a supplier|vendor registration", " ".join(contact_evidence), re.I):
                 contact, contact_type = "", "unrelated supplier contact"
+            if not contact:
+                contact, fallback_source, fallback_passage = fallback_contact(pool, identity.official_host if identity else None)
+                if contact:
+                    contact_source = fallback_source
+                    contact_evidence = [fallback_passage]
+                    contact_type = "reported organizational inquiry email"
             di = assessment.deadline_evidence_index
             deadline_source = pool[di][0] if di is not None and 0 <= di < len(pool) else ""
             facts = fact_records(assessment.facts, pool, assessment.official_host)
@@ -279,7 +330,9 @@ def run_sponsor(request, client, search_client, model, profile=None, log=print,
             qualification = qualify(assessment.qualification, assessment.eligibility_status, evidence, status)
             if status == "expired deadline" and assessment.eligibility_status != "ineligible":
                 qualification = "future cycle prospect"
-            records.append({"qualification":qualification,"opportunity_status":cycle,"contact_source":contact_source,"deadline_source":deadline_source,"source_authority":authority(url, assessment.official_host),"facts_json":json.dumps(facts, ensure_ascii=False),"evidence_sources":" | ".join(evidence_sources),"eligibility_status":assessment.eligibility_status,"contact_type":contact_type,"research_gaps":" | ".join(assessment.gaps),"research_trace":" | ".join(trace),"organization":lead.organization,"track":track,"score":potential,
+            if not identity or not evidence:
+                qualification = "outreach prospect" if assessment.eligibility_status != "ineligible" else "not qualified"
+            records.append({"canonical_name":identity.canonical_name if identity else lead.organization,"identity_status":"model matched" if identity else "unresolved","rejected_sources":json.dumps(rejected,ensure_ascii=False),"qualification":qualification,"opportunity_status":cycle,"contact_source":contact_source,"deadline_source":deadline_source,"source_authority":authority(url, assessment.official_host),"facts_json":json.dumps(facts, ensure_ascii=False),"evidence_sources":" | ".join(evidence_sources),"eligibility_status":assessment.eligibility_status,"contact_type":contact_type,"research_gaps":" | ".join(assessment.gaps),"research_trace":" | ".join(trace),"organization":lead.organization,"track":track,"score":potential,
                 "evidence_confidence":"passage selected; relevance and ownership unverified" if evidence else "unverified",
                 "source":url,"support":assessment.support_type,"fit":assessment.fit,
                 "eligibility_reported":assessment.eligibility,"deadline":assessment.deadline or "",
@@ -288,13 +341,17 @@ def run_sponsor(request, client, search_client, model, profile=None, log=print,
                 "next_action":"Check next funding cycle; do not apply to expired cycle." if status == "expired deadline" else assessment.next_action})
     priority = {"direct opportunity":3,"outreach prospect":2,"strategic connection":1,"future cycle prospect":1,"not qualified":0}
     records.sort(key=lambda r:(priority[r["qualification"]],r["score"]),reverse=True)
+    if csv_path:
+        base = Path(csv_path)
+        base.with_suffix(".evidence.json").write_text(json.dumps(records,ensure_ascii=False,indent=2),encoding="utf-8")
+        base.with_suffix(".research.json").write_text(json.dumps({"date":today.isoformat(),"searches":searches,"lookups":lookups,"followups":extra_searches,"extractions":extracts,"successful_extractions":successes,"organizations":[{"name":r["organization"],"trace":r["research_trace"],"rejected":json.loads(r["rejected_sources"])} for r in records]},ensure_ascii=False,indent=2),encoding="utf-8")
     if csv_path and records:
         with Path(csv_path).open("w",encoding="utf-8-sig",newline="") as f:
             writer = csv.DictWriter(f,fieldnames=list(records[0]))
             writer.writeheader()
             # Protect spreadsheet users from formula injection in external text.
             writer.writerows({k: ("'"+v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")) else v) for k,v in row.items()} for row in records)
-    lines = [f"Sponsor research V0.5.3 as of {today}: {searches} successful initial searches; {lookups} lookups; {extra_searches} follow-up searches; {successes}/{extracts} extractions; {len(records)} prospects"]
+    lines = [f"Sponsor research V0.5.5 as of {today}: {searches} successful initial searches; {lookups} lookups; {extra_searches} follow-up searches; {successes}/{extracts} extractions; {len(records)} prospects"]
     for r in records:
-        lines.extend(["",f"{r['organization']} | {r['track']} | {r['qualification']} | potential {r['score']}/100", *[f"{k}: {v}" for k,v in r.items() if k not in ("organization","track","score")]])
+        lines.extend(["",f"{r['organization']} | {r['track']} | {r['qualification']} | potential {r['score']}/100", *[f"{k}: {v}" for k,v in r.items() if k in ("canonical_name","identity_status","opportunity_status","support","fit","eligibility_status","contact","contact_type","source","next_action")]])
     return "\n".join(lines)
