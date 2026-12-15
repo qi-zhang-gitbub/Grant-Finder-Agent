@@ -11,7 +11,7 @@ def render_report(batch, pages, today, low, high):
         status, reason = validate(grant, pages, today, low, high)
         groups.setdefault(status, []).append(
             f"{grant.name} — {grant.funder}\n"
-            f"  Award: {grant.award_min} to {grant.award_max} USD; deadline: {grant.deadline or 'unknown'}\n"
+            f"  Award: {grant.award_min if grant.award_min is not None else 'unknown'} to {grant.award_max if grant.award_max is not None else 'unknown'} USD; deadline: {grant.deadline or 'unknown'}\n"
             f"  {reason}\n  Fit: {grant.fit}\n  Source: {grant.url or 'unknown'}\n"
             f"  Reported evidence: {grant.evidence or 'none'}")
     lines = [f"Grant research as of {today}; target USD {low:,}–{high:,}"]
