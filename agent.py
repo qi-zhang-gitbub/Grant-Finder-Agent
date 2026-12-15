@@ -1,6 +1,7 @@
 """V0.4.1: bounded tool-calling research agent."""
 import argparse
 from schemas import GrantBatch
+from workflow import run_workflow
 from report import render_report
 from datetime import date
 import json
@@ -111,6 +112,8 @@ def main():
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--min-award", type=int, default=1000)
     parser.add_argument("--max-award", type=int, default=25000)
+    parser.add_argument("--request", help="Funding request; quote the entire text")
+    parser.add_argument("--legacy", action="store_true", help="Use V0.4.2 loop")
     args = parser.parse_args()
     if not 0 <= args.min_award <= args.max_award:
         parser.error("Invalid award range")
@@ -119,11 +122,13 @@ def main():
         return 1
     try:
         profile = load_profile(args.profile) if args.profile else None
-        request = input("What funding are you looking for? ")
-        print(run_agent(request, OpenAI(timeout=60, max_retries=0),
+        request = args.request or input("What funding are you looking for? ")
+        runner = run_agent if args.legacy else run_workflow
+        options = {"validated": True} if args.legacy else {}
+        print(runner(request, OpenAI(timeout=60, max_retries=0),
                         TavilyClient(api_key=os.environ["TAVILY_API_KEY"]),
                         os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), profile,
-                        validated=True, low=args.min_award, high=args.max_award))
+                        low=args.min_award, high=args.max_award, **options))
         return 0
     except (ValueError, OSError, EOFError, OpenAIError) as exc:
         print(f"Execution failed: {type(exc).__name__}. Check input and API access.")
