@@ -29,3 +29,31 @@ class SponsorTests(unittest.TestCase):
         self.assertEqual(resolve_contact("#apply","[Apply](#apply)","https://example.org/sponsors")[0],"https://example.org/sponsors#apply")
     def test_homepage(self):
         self.assertEqual(resolve_contact("https://example.org/","https://example.org/","https://example.org/")[0],"")
+
+
+class MultiSourceTests(unittest.TestCase):
+    def test_pool_retains_sources(self):
+        from sponsor_workflow import evidence_pool
+        official = "https://example.org/robotics"
+        third = "https://tavily.com/knowledge/company"
+        pool = evidence_pool({third:["Company profile"],official:["Robotics support"]},"example.org")
+        self.assertEqual(pool,[(official,"Robotics support"),(third,"Company profile")])
+
+    def test_fact_provenance(self):
+        from sponsor_workflow import Fact, fact_records
+        pool = [("https://example.org/grants","Annual grants")]
+        facts = [Fact(field="recurrence",value="annual",evidence_index=0),
+                 Fact(field="contact",value="unknown",evidence_index=9)]
+        rows = fact_records(facts,pool,"example.org")
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["evidence"],"Annual grants")
+        self.assertEqual(rows[0]["source"],pool[0][0])
+
+    def test_historical_cycle(self):
+        from sponsor_workflow import cycle_status
+        self.assertIn("recurrence reported",cycle_status("expired deadline",True,[{"field":"recurrence"}]))
+        self.assertNotIn("recurrence reported",cycle_status("expired deadline",True,[]))
+
+    def test_authority(self):
+        from sponsor_workflow import authority
+        self.assertGreater(authority("https://example.org/sponsorship","example.org"),authority("https://tavily.com/knowledge/company","example.org"))
