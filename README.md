@@ -71,3 +71,6 @@ Grant mode remains the default. Sponsor mode uses seven initial searches, up to 
 
 ## V0.5.1 sponsor qualification
 Use `--mode sponsor --depth 3 --csv sponsors.csv` for a small run. Four tracks, three initial searches per track, up to depth candidates per track (default 8, maximum 12). Each candidate may incur one lookup, one extraction and two model calls. Evidence is selected by passage index. Scores are heuristic model ratings with fixed default weights; source ownership and relevance are not independently verified. Dates require matching source text. CSV overwrites the specified path when records exist. Tests and live execution pending.
+
+## V0.5.2
+Sponsor mode adds qualification-first sorting, track-specific weights, rolling application evidence, relative contact links and bounded gap-driven follow-ups (`--followups 0–3`, default 1). Each round adds at most one search, one extraction and two model calls per prospect. The strongest single-source assessment is retained; evidence is not merged across pages. Official ownership, eligibility and current availability remain unverified. Tests and live execution pending.
