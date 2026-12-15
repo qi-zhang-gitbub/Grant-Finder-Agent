@@ -118,6 +118,7 @@ def main():
     parser.add_argument("--mode", choices=("grant", "sponsor"), default="grant")
     parser.add_argument("--depth", type=int, default=8, help="Sponsor candidates per track (1–12)")
     parser.add_argument("--csv", type=Path, help="Sponsor CSV output path")
+    parser.add_argument("--followups", type=int, choices=range(4), default=1, help="Additional research rounds per sponsor")
     args = parser.parse_args()
     if not 1 <= args.depth <= 12:
         parser.error("--depth must be 1–12")
@@ -136,7 +137,7 @@ def main():
         runner = run_sponsor if args.mode == "sponsor" else (run_agent if args.legacy else run_workflow)
         options = {"validated": True} if args.legacy else {}
         if args.mode == "sponsor":
-            options.update(depth=args.depth, csv_path=args.csv)
+            options.update(depth=args.depth, csv_path=args.csv, followups=args.followups)
         print(runner(request, OpenAI(timeout=60, max_retries=0),
                         TavilyClient(api_key=os.environ["TAVILY_API_KEY"]),
                         os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), profile,
