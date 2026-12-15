@@ -64,3 +64,7 @@ Default CLI now uses workflow.py: six planned category searches, exact-URL dedup
 
 ## V0.4.4
 Broad discovery uses six queries followed by up to five named-program official-source searches and five page extractions. Four model calls on a complete run. Known grant directories are blocked from official verification. Dates use America/New_York. Evidence remains a single contiguous application-window quote; separate amount and eligibility evidence and a persistent funder registry are future work. Official classification for other domains remains model-based. Tests and live API execution pending.
+
+## V0.5 — sponsorship mode
+Run `python agent.py --profile knowledge/art --mode sponsor --request "Find cash and in-kind FTC sponsors in Maryland"`.
+Grant mode remains the default. Sponsor mode uses seven initial searches, up to seven organization lookups and seven extractions. Evidence matches do not establish official ownership, current funding or eligibility. No outreach is sent. ART tax status and budgets are unconfirmed. Live execution pending.
