@@ -2,6 +2,7 @@
 import argparse
 from schemas import GrantBatch
 from workflow import run_workflow
+from sponsor_workflow import run_sponsor
 from report import render_report
 from datetime import date
 import json
@@ -114,7 +115,10 @@ def main():
     parser.add_argument("--max-award", type=int, default=25000)
     parser.add_argument("--request", help="Funding request; quote the entire text")
     parser.add_argument("--legacy", action="store_true", help="Use V0.4.2 loop")
+    parser.add_argument("--mode", choices=("grant", "sponsor"), default="grant")
     args = parser.parse_args()
+    if args.legacy and args.mode == "sponsor":
+        parser.error("--legacy is grant-only")
     if not 0 <= args.min_award <= args.max_award:
         parser.error("Invalid award range")
     if not all(os.getenv(k) for k in ("OPENAI_API_KEY", "TAVILY_API_KEY")):
@@ -123,7 +127,7 @@ def main():
     try:
         profile = load_profile(args.profile) if args.profile else None
         request = args.request or input("What funding are you looking for? ")
-        runner = run_agent if args.legacy else run_workflow
+        runner = run_sponsor if args.mode == "sponsor" else (run_agent if args.legacy else run_workflow)
         options = {"validated": True} if args.legacy else {}
         print(runner(request, OpenAI(timeout=60, max_retries=0),
                         TavilyClient(api_key=os.environ["TAVILY_API_KEY"]),
